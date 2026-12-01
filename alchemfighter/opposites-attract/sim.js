@@ -5,7 +5,7 @@
 //      for the closest pass.
 //   2. A charge that turns gives off light at the Larmor rate, P = (2/3)·ke·a²/c³. Light is only ever
 //      given off in whole photons of energy ħω, where ω is how fast the charge is turning, so each step
-//      a photon leaves with chance P·dt/(ħω) (times PHOTON_BOOST, the ship's precision), and its
+//      a photon leaves with chance P·dt/(ħω), exactly as the forces give it (no boost), and its
 //      energy is taken from the electron's motion. This is Kramers' semiclassical picture.
 //   3. Nothing else decides a catch: an electron whose energy relative to the proton falls below zero
 //      stays, because it no longer has the energy to leave. Light carrying energy off is a catch by
@@ -26,7 +26,7 @@ export const QB = 1e-6;               // eV/nm of force per (e · nm/ps · T)
 export const T_AU_PS = 2.4188843e-5;  // ps per atomic unit of time
 export const R_SYS = 150;             // nm, the system's radius (it is 300 nm across)
 export const EXIT_R = R_SYS + 20;     // electrons this far out have left and are removed
-export const PHOTON_BOOST = 100;      // photons given off 100× as often as in nature (the ship's precision)
+export const PHOTON_BOOST = 1;        // light comes only from the computed forces: nothing is boosted
 export const N_FREEZE = 10;           // at and below this level the electron is handled as a wave
 export const N_CAUGHT_MAX = 40;       // above this the orbit is wider than the system: not yet a catch
 // An electron is never a sharper point than its own wave allows: no closer to a proton than about a Bohr
