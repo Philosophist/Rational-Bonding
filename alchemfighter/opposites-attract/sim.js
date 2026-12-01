@@ -27,7 +27,7 @@ export const T_AU_PS = 2.4188843e-5;  // ps per atomic unit of time
 export const R_SYS = 600;             // nm, the system's radius (it is 1.2 µm across)
 export const EXIT_R = R_SYS + 20;     // electrons this far out have left and are removed
 export const PHOTON_BOOST = 1;        // light comes only from the computed forces: nothing is boosted
-export const N_FREEZE = 10;           // at and below this level the electron is handled as a wave
+export const N_FREEZE = 4;            // at and below this level the electron is handled as a wave
 export const N_CAUGHT_MAX = 40;       // above this the orbit is wider than the system: not yet a catch
 // An electron is never a sharper point than its own wave allows: no closer to a proton than about a Bohr
 // radius. So the pull is softened inside A0 (Plummer softening, force and energy kept consistent).
@@ -158,7 +158,7 @@ function radiate(sim, e, a, h) {
   sim.events.push({ type: 'photon', t: sim.t, pos: [...e.pos], eV: take, dir: dipoleDir(sim.rng, a), from: e.id });
 }
 // A direction drawn from a turning charge's light pattern (strongest square to its acceleration).
-function dipoleDir(rng, a) {
+export function dipoleDir(rng, a) {
   const ah = v3.norm(a);
   for (let i = 0; i < 50; i++) {
     const z = 2 * rng() - 1, ph = 2 * Math.PI * rng(), s = Math.sqrt(1 - z * z), u = [s * Math.cos(ph), s * Math.sin(ph), z];
@@ -218,11 +218,13 @@ function freeze(sim, e, p, st) {
 }
 
 // Where an electron fired now would go, and how many photons nature would give off on the way
-// (its odds of a catch by light). It runs the same rules on a copy of the system with light turned
-// off, so the aim path is exactly what the shot will do unless a photon leaves.
+// (its odds of a catch by light). It runs the same rules on a copy of the system's protons with light
+// turned off, so the aim path is what the shot will do unless a photon leaves or another electron interferes.
 export function predict(sim, pos, vel, T = 12, maxPts = 200, maxSub = 60000) {
   const copy = createSim({ B: sim.B, boost: 0 });
-  for (const p of sim.ps) if (p.alive && p.q) copy.ps.push({ ...p, pos: [...p.pos], vel: [...p.vel], f: null, bound: null, expect: 0 });
+  // Only the protons: the other electrons keep moving in ways the aim can't know, and leaving them
+  // out keeps the aim cheap enough to redraw several times a second.
+  for (const p of sim.ps) if (p.alive && p.q && p.kind === 'proton') copy.ps.push({ ...p, pos: [...p.pos], vel: [...p.vel], f: null, bound: null, expect: 0 });
   const e = addElectron(copy, pos, vel, { need: Math.max(EV_MIN, 0.5 * ME * v3.dot(vel, vel) + electronPotential(copy, pos)) }), pts = [[...pos]], protons = copy.ps.filter(p => p.kind === 'proton');
   let minR = Infinity, used = 0;
   while (copy.t < T && e.alive && pts.length < maxPts) {
