@@ -56,7 +56,7 @@ const BEATS = [
   { text: 'Welcome to the system! A system holds some materials in, and lets others enter or escape freely. Over time, a system can arrive at many interesting states. Your goal in every system is to reach a target state.' },
   { text: 'This is a proton. It has a positive electric charge.', enter() { G.showProton = true; } },
   { text: `It also has mass (${MASS_P}). Your gun fires electrons. They have a negative electric charge. They also have mass (${MASS_E}): 1,836 times lighter than a proton, with an equal and opposite charge.` },
-  { text: 'These are two fundamental building blocks of all matter that make up atoms. In this system, your goal is to make the first atom, hydrogen (H).' },
+  { text: 'These are two fundamental building blocks of all matter that make up atoms. In this system, your goal is to form the first neutral atomic element, hydrogen (H).' },
   { text: 'Opposite charges attract, so you will see that the proton (which is also called H⁺) and the electron are drawn to one another. Try firing an electron at the proton.', enter() { G.tagOn = true; } },
   { id: 'free', text: 'Aim with the crosshair and press FIRE (or Space) whenever you choose. When you aim near the proton, the ship lines the shot up to pass it at the miss distance you set.', next: false,
     goal: 'Fire an electron at the proton', enter() { G.gunOn = true; $('gun').hidden = false; } },
@@ -125,6 +125,7 @@ function shapeWord(l, n) {
   if (l <= 1) return 'a long, thin, swinging path';
   return 'an oval path';
 }
+const orbitalName = (n, l) => (l < L_LETTERS.length ? `${n}${L_LETTERS[l]}` : `l = ${l}`);
 function orbitalPhrase(n, l) {
   return l < L_LETTERS.length && n <= 30 ? `a ${n}${L_LETTERS[l]} orbital` : `level n = ${n} (l = ${l})`;
 }
@@ -288,6 +289,12 @@ function handleEvents() {
     }
   }
   sim.events.length = 0;
+  if (!G.hold && !G.timelapse) {
+    // Any electron held by the proton is the caught one, whichever event announced it.
+    const e = G.sim.ps.find(x => x.alive && x.kind === 'electron' && x.bound && x.bound.said);
+    if (e) { const n = Math.round(e.bound.n); G.hold = { e, n, l: e.bound.l, low: n }; if (G.beat >= beatIndex('three') && BEATS[G.beat].id !== 'held') startBeat(beatIndex('held')); }
+    else if (G.proton.atom) G.hold = { n: G.proton.atom.n, l: G.proton.atom.l, low: G.proton.atom.n, frozen: true };
+  }
   if (G.hold && !G.timelapse && !G.hold.frozen) {
     const b = G.hold.e.bound;
     if (G.hold.e.alive && b) {
@@ -514,7 +521,7 @@ function drawMatterWave(e, t) {
       const amp = Math.exp(-(s * s + rr * rr) / (2 * sig * sig));
       if (amp < 0.04) continue;
       const pos = v3.add(e.pos, v3.add(v3.scale(u, s), v3.add(v3.scale(a, rr * Math.cos(ang)), v3.scale(b, rr * Math.sin(ang)))));
-      dots.dot(pos, phaseColor(k * s - w * t), 0.16 * amp * (0.6 + 0.4 * Math.cos(k * s - w * t)), size);
+      dots.dot(pos, phaseColor(k * s - w * t), 0.3 * amp * (0.6 + 0.4 * Math.cos(k * s - w * t)), size);
     }
   }
 }
@@ -545,12 +552,16 @@ function sampleCloud(n, l, m, N) {
   return pts;
 }
 function drawCloud(n, l, centre, axis, alpha, t) {
-  const pts = sampleCloud(n, l, l, 6000);
+  const pts = sampleCloud(n, l, l, n <= 10 ? 14000 : 8000);
   const y = v3.norm(axis), x = v3.norm(v3.cross(Math.abs(y[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], y)), z = v3.cross(x, y);
-  const size = Math.max(0.05, orbitR(n) * 0.16);
+  const size = Math.max(0.02, orbitR(n) * (n <= 10 ? 0.028 : 0.04));
+  // A slice through the middle, facing you, is drawn bright so the shells and lobes show as clear
+  // rings; the rest of the cloud is kept faint around it.
+  const eye = xr.session && xr.head ? xr.head.p : cam.p, look = v3.norm(v3.sub(centre, eye)), half = 0.14 * orbitR(n);
   for (const q of pts) {
-    const pos = v3.add(centre, v3.add(v3.scale(x, q.p[0]), v3.add(v3.scale(y, q.p[1]), v3.scale(z, q.p[2]))));
-    dots.dot(pos, phaseColor(q.phase), alpha, size);
+    const off = v3.add(v3.scale(x, q.p[0]), v3.add(v3.scale(y, q.p[1]), v3.scale(z, q.p[2])));
+    const inSlice = Math.abs(v3.dot(off, look)) < half;
+    dots.dot(v3.add(centre, off), phaseColor(q.phase), inSlice ? alpha : alpha * 0.15, size);
   }
 }
 function buildScene(now) {
@@ -562,13 +573,13 @@ function buildScene(now) {
   const p = G.proton;
   if (G.showProton) {
     // The proton itself is 1.7 femtometres across: far too small to see. The glow marks where it is.
-    dots.dot(p.pos, COL.plus, p.q ? 0.95 : 0.5, 1.6);
+    dots.dot(p.pos, COL.plus, p.q ? 0.95 : 0.5, p.atom ? Math.min(1.6, 0.12 * orbitR(p.atom.n)) : 1.6);
     dots.dot(p.pos, [1, 0.8, 0.95], 0.9, -5);
   }
   if (p.atom) {
     const T = G.timelapse;
-    if (T && T.prev && T.morph < 1) drawCloud(T.prev.n, T.prev.l, p.pos, T.axis, 0.03 * (1 - T.morph), t);
-    drawCloud(p.atom.n, p.atom.l, p.pos, p.atom.axis, 0.03 * (T && T.prev ? T.morph : 1), t);
+    if (T && T.prev && T.morph < 1) drawCloud(T.prev.n, T.prev.l, p.pos, T.axis, 0.35 * (1 - T.morph), t);
+    drawCloud(p.atom.n, p.atom.l, p.pos, p.atom.axis, 0.35 * (T && T.prev ? T.morph : 1), t);
   }
   for (const e of sim.ps) {
     if (!e.alive || e.kind !== 'electron') continue;
@@ -579,7 +590,7 @@ function buildScene(now) {
     if (!near && tr.length) tr.shift();
     for (let i = 1; i < tr.length; i++) lines.seg(tr[i - 1], tr[i], COL.minus, 0.5 * i / tr.length, 0.5 * (i + 1) / tr.length);
     const b = e.bound && e.bound.said ? e.bound : null;
-    if (b) drawCloud(Math.round(b.n), b.l, b.p.pos, b.axis, 0.06, t);
+    if (b) drawCloud(Math.round(b.n), b.l, b.p.pos, b.axis, 0.25, t);
     else drawMatterWave(e, t);
     // Brighter the more energy it carries relative to the proton: a held electron glows more as it
     // is nudged up toward the edge of its level.
@@ -629,7 +640,7 @@ function updateHud() {
   if (G.tagOn && G.showProton && !xr.session) {
     const v = view(), q = M.transformPoint(v.VP, G.proton.pos), w = v.VP[3] * G.proton.pos[0] + v.VP[7] * G.proton.pos[1] + v.VP[11] * G.proton.pos[2] + v.VP[15];
     if (w > 0) {
-      tag.hidden = false; tag.textContent = G.hold ? `H · n = ${G.hold.n} · ${G.hold.n}${L_LETTERS[G.hold.l] || ''}` : G.proton.atom ? `H · ${G.proton.atom.n}${L_LETTERS[G.proton.atom.l] || ''}` : 'H⁺';
+      tag.hidden = false; tag.textContent = G.hold ? `H · n = ${G.hold.n} · ${orbitalName(G.hold.n, G.hold.l)}` : G.proton.atom ? `H · ${orbitalName(G.proton.atom.n, G.proton.atom.l)}` : 'H⁺';
       tag.style.left = `${(q[0] / w * 0.5 + 0.5) * innerWidth}px`; tag.style.top = `${(1 - (q[1] / w * 0.5 + 0.5)) * innerHeight}px`;
     } else tag.hidden = true;
   } else tag.hidden = true;
@@ -699,7 +710,8 @@ function update(dt) {
   if (G.glide) glideStep(dt);
   if (G.timelapse) { timelapseStep(dt); handleEvents(); return; }
   // The system sends the next electron only once every one it sent before has left (or been caught).
-  if (G.trapsOn && !G.sim.ps.some(e => e.alive && e.trap && !(e.bound && e.bound.said))) {
+  // ...and none at all while an electron is caught on the proton.
+  if (G.trapsOn && !G.hold && !G.sim.ps.some(e => e.alive && e.trap && !(e.bound && e.bound.said))) {
     if (G.nextTrap < 0) G.nextTrap = G.sim.t + 2;
     else if (G.sim.t >= G.nextTrap) { trapElectron(); G.nextTrap = -1; }
   }

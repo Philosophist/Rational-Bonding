@@ -127,7 +127,11 @@ export function createRenderer(canvas) {
       gl.bindVertexArray(lineV.vao); gl.drawArrays(gl.LINES, 0, lines.n);
       gl.useProgram(dotP); gl.uniformMatrix4fv(u(dotP, 'uVP'), false, v.VP);
       gl.uniform1f(u(dotP, 'uPx'), v.viewport[3] * v.focal / 2); gl.uniform1f(u(dotP, 'uMaxPx'), maxPx);
+      // Dots are layered like coloured glass rather than added up, so a dense cloud keeps its own
+      // colours instead of burning out to white.
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.bindVertexArray(dotV.vao); gl.drawArrays(gl.POINTS, 0, dots.n);
+      gl.blendFunc(gl.ONE, gl.ONE);
       if (panel) {
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.useProgram(quadP); gl.uniformMatrix4fv(u(quadP, 'uVP'), false, v.VP);
