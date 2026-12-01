@@ -10,11 +10,12 @@ const { v3 } = S;
 const $ = id => document.getElementById(id);
 const KB = 8.617333e-5;                       // eV per kelvin
 const VOL_M3 = 4 / 3 * Math.PI * (S.R_SYS * 1e-9) ** 3;
-const PS_PER_S = 2;                           // game clock at ×1: 2 ps of system time per second of play
+const PS_PER_S = 4;                           // game clock at ×1: 2 ps of system time per second of play
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
 const HOLD_LAPS = 10;
 const TRAP_EVERY = 10;                        // ps of game time between electrons drifting in on the magnet
-const TRAP_T = 30;                            // K, the trap electrons' temperature
+const TRAP_T = 10;                            // K, the trap electrons' temperature
+const B_T = 4;                                // tesla
 const COL = {
   plus: [1, 0.17, 0.82], minus: [0.1, 0.45, 1], cyan: [0.01, 0.91, 0.96], purple: [0.72, 0.22, 1],
   lav: [0.86, 0.84, 1], amber: [1, 0.72, 0.25], grid: [0.02, 0.55, 0.6], mag: [0.75, 0.8, 0.9], gold: [1, 0.91, 0.3],
@@ -30,7 +31,8 @@ const phaseColor = ph => {
 // ---------------------------------------------------------------------------------------------
 const renderer = createRenderer($('gl'));
 const lines = new Lines(), dots = new Dots();
-const cam = { p: [0, 0, 120], yaw: 0, pitch: 0, v: [0, 0, 0], fov: 60 * Math.PI / 180 };
+const START = [0, 0, 520];   // far back, so the whole system is in view
+const cam = { p: [...START], yaw: 0, pitch: 0, v: [0, 0, 0], fov: 60 * Math.PI / 180 };
 let G;
 function restart() {
   const sim = S.createSim({ B: [0, 0, 0] });
@@ -40,7 +42,7 @@ function restart() {
     energy: 5, miss: 1, aim: null, aimT: 0, shots: [], firstShot: null, photons: 0, rays: [], trails: new Map(),
     nextTrap: 0, hold: null, timelapse: null, done: false, fieldT: 0, fieldLines: [], clouds: new Map(), log: [],
   };
-  cam.p = [0, 0, 120]; cam.yaw = 0; cam.pitch = 0; cam.v = [0, 0, 0];
+  cam.p = [...START]; cam.yaw = 0; cam.pitch = 0; cam.v = [0, 0, 0];
   $('logBox').textContent = '';
   setSpeed(2);
   updateGunPanel();
@@ -52,19 +54,20 @@ function restart() {
 const MASS_P = '1.673 × 10⁻²⁷ kg', MASS_E = '9.109 × 10⁻³¹ kg';
 const BEATS = [
   { text: 'Welcome to the system! A system holds some materials in, and lets others enter or escape freely. Over time, a system can arrive at many interesting states. Your goal in every system is to reach a target state.' },
-  { text: 'This is a proton.\n\nIt has a positive electric charge.', enter() { G.showProton = true; } },
-  { text: `It also has mass (${MASS_P}).\n\nYour gun fires electrons. They have a negative electric charge.\n\nThey also have mass (${MASS_E}): 1,836 times lighter than a proton, with an equal and opposite charge.` },
+  { text: 'This is a proton. It has a positive electric charge.', enter() { G.showProton = true; } },
+  { text: `It also has mass (${MASS_P}). Your gun fires electrons. They have a negative electric charge. They also have mass (${MASS_E}): 1,836 times lighter than a proton, with an equal and opposite charge.` },
   { text: 'These are two fundamental building blocks of all matter that make up atoms. In this system, your goal is to make the first atom, hydrogen (H).' },
   { text: 'Opposite charges attract, so you will see that the proton (which is also called H⁺) and the electron are drawn to one another. Try firing an electron at the proton.', enter() { G.tagOn = true; } },
   { id: 'free', text: 'Fire whenever you like. Aim with the crosshair; the ship lines the shot up to pass the proton at the miss distance you set.', next: false,
     goal: 'Fire an electron at the proton', enter() { G.gunOn = true; $('gun').hidden = false; } },
   { id: 'luck', text: () => `Your electron caught the proton and settled into ${orbitalPhrase(G.luck.n, G.luck.l)}. That is a rare 1 in ${fmtInt(G.luck.odds)} chance in these conditions.` },
   { id: 'rare', text: 'Even under very cold and slow conditions, it\'s actually rare for these two to just connect and form an atom.' },
-  { text: 'In a real experiment, with millions of electrons crowding each proton, hydrogen forms in a few millionths of a second, mostly with help from a third particle.' },
+  { text: 'In a real experiment, with millions of electrons crowding each proton, neutral hydrogen forms in a few millionths of a second, mostly with help from a third particle.' },
   { text: () => `But in these conditions, that would take about ${fmtWait(waitEstimate())} of gameplay.` },
   { text: 'The reason is energy. To stay, the electron has to get rid of the energy it gained falling in, and on its own it almost never manages to. Light can carry it away, but a single swing past the proton rarely makes a whole photon.' },
   { text: 'What we need is a magnet.', enter() { magnetOn(); } },
-  { text: 'The magnet\'s field runs left to right through the proton at 1 tesla. In real experiments a field like this holds a cloud of electrons for hours, and they cool down by giving off light as they circle. Cold electrons from that cloud now drift in along the field, from the right.' },
+  { text: `The magnet's field runs left to right through the proton at ${B_T} tesla. In real experiments a field like this holds a cloud of electrons for hours, and they cool down by giving off light as they circle. Cold electrons from that cloud now drift in from the right, circling the field lines as they come.` },
+  { text: 'A charge in a strong magnet slides along the field lines but can\'t cross them, so a shot from the side would only circle. Your ship has moved to the left end of the field, where your shots slide straight along it to the proton.' },
   { id: 'three', next: false, text: 'A second electron can carry the energy away. Time a shot so your electron reaches the proton while a drifting electron is passing it. When two pass together, one can kick the other into staying.',
     goal: 'Catch an electron and keep it for 10 laps' },
   { id: 'held', next: false, text: () => `Caught! The electron is held at n = ${G.hold.n}, about ${fmt(orbitR(G.hold.n), 0)} nm out, with ${shapeWord(G.hold.l, G.hold.n)}. Keep it there for ${HOLD_LAPS} laps; passing electrons can still knock it free.`,
@@ -198,7 +201,7 @@ function aimView() {
 function fire(dir) {
   if (!G.gunOn || G.timelapse) return;
   const s = shotFrom(dir), E = G.energy / 1000;
-  const pred = dir ? S.predict(G.sim, s.muzzle, s.vel, 10) : (G.aim || S.predict(G.sim, s.muzzle, s.vel, 10));
+  const pred = dir ? S.predict(G.sim, s.muzzle, s.vel, 40, 300) : (G.aim || S.predict(G.sim, s.muzzle, s.vel, 40, 300));
   const e = S.addElectron(G.sim, s.muzzle, s.vel, { shot: true });
   const odds = G.sim.boost * (pred.expectCatch || 0);
   const shot = { id: e.id, odds, real: performance.now() / 1000, E, locked: s.locked };
@@ -211,10 +214,19 @@ function fire(dir) {
 // ---------------------------------------------------------------------------------------------
 // The magnet and the electrons drifting in on it
 // ---------------------------------------------------------------------------------------------
+function glideStep(dt) {
+  const g = G.glide; g.t = Math.min(1, g.t + dt / 3);
+  const k = g.t * g.t * (3 - 2 * g.t);
+  cam.p = v3.add(v3.scale(g.from, 1 - k), v3.scale(g.to, k)); cam.v = [0, 0, 0];
+  if (!xr.session) { cam.yaw = g.yaw0 + (Math.PI / 2 - g.yaw0) * k; cam.pitch = g.pitch0 * (1 - k); }
+  if (g.t >= 1) G.glide = null;
+}
 function magnetOn() {
-  G.magnet = true; G.sim.B = [1, 0, 0]; G.nextTrap = G.sim.t + 3;
-  $('bOut').textContent = '1 T, left → right';
-  log('Magnet on: 1 tesla through the proton, left to right.', 'gold');
+  G.magnet = true; G.sim.B = [B_T, 0, 0]; G.nextTrap = G.sim.t + 3;
+  $('bOut').textContent = `${B_T} T, left → right`;
+  log(`Magnet on: ${B_T} tesla through the proton, left to right.`, 'gold');
+  // The ship glides to the left end of the field line through the proton, facing along the field.
+  G.glide = { from: [...cam.p], to: [-(S.R_SYS - 60), G.proton.pos[1], G.proton.pos[2]], yaw0: cam.yaw, pitch0: cam.pitch, t: 0 };
 }
 function gauss(rng = Math.random) { return Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng()); }
 function trapElectron() {
@@ -257,7 +269,7 @@ function handleEvents() {
         // Deep enough that it will not be knocked free: the luck line (on the first shot), then the fall.
         if (BEATS[G.beat].id === 'free' || !G.magnet) { G.luck = { n, l, odds: shot && shot.odds > 0 ? 1 / shot.odds : 1e6, e: ev.e, p: ev.p, axis: ev.p.atom ? ev.p.atom.axis : ev.e.bound && ev.e.bound.axis }; startBeat(beatIndex('luck')); }
         else startTimelapse({ n, l, axis: ev.p.atom ? ev.p.atom.axis : [0, 1, 0] });
-      } else {
+      } else if (beatIndex(BEATS[G.beat].id) >= beatIndex('three') || G.beat >= beatIndex('three')) {
         G.hold = { e: ev.e, n, l };
         startBeat(beatIndex('held'));
       }
@@ -406,7 +418,7 @@ function traceFieldLines() {
         for (const o of charges) if (o !== c && o.q * c.q < 0 && v3.len(v3.sub(x, o.pos)) < 1) hit = true;
         if (hit) break;
       }
-      out.push({ pts, col: c.q > 0 ? COL.plus : COL.minus, near: c.kind === 'proton' ? 0.5 : 0.35 });
+      out.push({ pts, col: c.q > 0 ? COL.plus : COL.minus, near: c.kind === 'proton' ? 0.5 : 0.6 });
     }
   }
   return out;
@@ -419,27 +431,32 @@ function drawFieldLines() {
     }
   }
 }
+// The system's wall: a clear sphere with a faint latitude and longitude grid every 15°, drawn only
+// on the far side (where your view leaves the sphere), as in the earlier build.
 function drawSphere() {
-  const R = S.R_SYS, N = 48;
-  for (let k = -2; k <= 2; k++) {                       // latitude rings
-    const z = R * Math.sin(k * Math.PI / 6), rr = Math.sqrt(R * R - z * z); let prev = null;
-    for (let i = 0; i <= N; i++) { const a = 2 * Math.PI * i / N, p = [rr * Math.cos(a), z, rr * Math.sin(a)]; if (prev) lines.seg(prev, p, COL.grid, 0.07); prev = p; }
+  const R = S.R_SYS, N = 96, eye = cam.p;
+  const far = p => v3.dot(p, v3.sub(p, eye)) > 0;
+  const seg = (a, b) => { if (far(a) && far(b)) lines.seg(a, b, COL.grid, 0.11); };
+  for (let k = -5; k <= 5; k++) {
+    const y = R * Math.sin(k * Math.PI / 12), rr = Math.sqrt(R * R - y * y); let prev = null;
+    for (let i = 0; i <= N; i++) { const a = 2 * Math.PI * i / N, p = [rr * Math.cos(a), y, rr * Math.sin(a)]; if (prev) seg(prev, p); prev = p; }
   }
-  for (let m = 0; m < 6; m++) {                         // meridians
-    const b = m * Math.PI / 6; let prev = null;
-    for (let i = 0; i <= N; i++) { const a = 2 * Math.PI * i / N, p = [R * Math.cos(a) * Math.cos(b), R * Math.sin(a), R * Math.cos(a) * Math.sin(b)]; if (prev) lines.seg(prev, p, COL.grid, 0.07); prev = p; }
+  for (let m = 0; m < 24; m++) {
+    const b = m * Math.PI / 12; let prev = null;
+    for (let i = 0; i <= N / 2; i++) { const a = -Math.PI / 2 + Math.PI * i / (N / 2), p = [R * Math.cos(a) * Math.cos(b), R * Math.sin(a), R * Math.cos(a) * Math.sin(b)]; if (prev) seg(prev, p); prev = p; }
   }
 }
+// Field lines of the magnet, straight and evenly spaced, with the middle one through the proton.
 function drawMagnet() {
-  const R = S.R_SYS;
-  for (let iy = -2; iy <= 2; iy++) for (let iz = -2; iz <= 2; iz++) {
-    const y = iy * 45, z = iz * 45, rho2 = y * y + z * z;
-    if (rho2 > R * R * 0.9) continue;
-    const xe = Math.sqrt(R * R - rho2), centre = iy === 0 && iz === 0;
-    lines.seg([-xe, y, z], [xe, y, z], COL.mag, centre ? 0.22 : 0.1);
-    for (let x = -xe + 40; x < xe - 10; x += 60) {     // arrowheads point the way the field runs
-      lines.seg([x, y, z], [x - 4, y + 2, z], COL.mag, centre ? 0.3 : 0.14);
-      lines.seg([x, y, z], [x - 4, y - 2, z], COL.mag, centre ? 0.3 : 0.14);
+  const R = S.R_SYS, c = G.proton.pos, gap = 110;
+  for (let iy = -4; iy <= 4; iy++) for (let iz = -4; iz <= 4; iz++) {
+    const y = c[1] + iy * gap, z = c[2] + iz * gap, rho2 = y * y + z * z;
+    if (rho2 > R * R * 0.92) continue;
+    const xe = Math.sqrt(R * R - rho2), centre = iy === 0 && iz === 0, a = centre ? 0.3 : 0.1;
+    lines.seg([-xe, y, z], [xe, y, z], COL.mag, a);
+    for (let x = -xe + 60; x < xe - 20; x += 120) {     // arrowheads point the way the field runs
+      lines.seg([x, y, z], [x - 8, y + 4, z], COL.mag, a * 1.3);
+      lines.seg([x, y, z], [x - 8, y - 4, z], COL.mag, a * 1.3);
     }
   }
 }
@@ -529,7 +546,7 @@ function buildScene(now) {
     // is nudged up toward the edge of its level.
     const glow = b ? 0.55 + 0.45 * Math.min(1, b.n / 40) : 0.9;
     dots.dot(e.pos, COL.minus, glow, 1.1);
-    dots.dot(e.pos, [0.75, 0.88, 1], glow, -4);
+    dots.dot(e.pos, COL.minus, glow * 0.8, -4);
     // Light from a turning charge: faint rays square to its push (the Larmor pattern).
     if (e.P > 0 && e.a) {
       const lp = Math.log10(e.P * S.PHOTON_BOOST / 1e-18);
@@ -607,7 +624,7 @@ for (const b of document.querySelectorAll('#dpad button')) {
   const on = ev => { ev.preventDefault(); keys.add(k); b.classList.add('held'); }, off = () => { keys.delete(k); b.classList.remove('held'); };
   b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('pointerleave', off);
 }
-const THRUST = 70;   // nm/s² of play
+const THRUST = 220;   // nm/s² of play
 function fly(dt) {
   const { f, r } = camBasis();
   let m = [0, 0, 0];
@@ -656,6 +673,7 @@ function update(dt) {
   if (!$('startBox').hidden) return;
   typeStep(dt);
   if (!xr.session) fly(dt);
+  if (G.glide) glideStep(dt);
   if (G.timelapse) { timelapseStep(dt); handleEvents(); return; }
   if (G.magnet && G.sim.t >= G.nextTrap) { trapElectron(); G.nextTrap = G.sim.t + TRAP_EVERY * (0.6 + 0.8 * Math.random()); }
   if (G.sim.ps.length > 40) G.sim.ps = G.sim.ps.filter(p => p.alive);
@@ -666,7 +684,7 @@ function update(dt) {
   // Field lines and the aim path are refreshed a few times a second.
   G.fieldT -= dt; if (G.fieldT <= 0) { G.fieldLines = traceFieldLines(); G.fieldT = 1 / 20; }
   G.aimT -= dt;
-  if (G.gunOn && G.aimT <= 0) { const s = shotFrom(); G.aim = { ...S.predict(G.sim, s.muzzle, s.vel, 10, 200, 20000), locked: s.locked }; G.aimT = 0.3; }
+  if (G.gunOn && G.aimT <= 0) { const s = shotFrom(); G.aim = { ...S.predict(G.sim, s.muzzle, s.vel, 40, 300, 30000), locked: s.locked }; G.aimT = 0.3; }
 }
 function frame(now) {
   if (xr.session) return;
