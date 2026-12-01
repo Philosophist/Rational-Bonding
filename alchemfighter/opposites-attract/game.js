@@ -436,7 +436,9 @@ function traceFieldLines() {
     if (c.kind === 'proton' && !G.showProton) continue;
     const seeds = c.kind === 'proton' ? SEEDS_P : SEEDS_E, sign = c.q > 0 ? 1 : -1;
     for (const s of seeds) {
-      let x = v3.add(c.pos, v3.scale(s, 1.2)); const pts = [[...x]];
+      // Lines start (and end) a few nanometres out from an electron, so they don't crowd into a star
+      // over it and hide its matter wave.
+      let x = v3.add(c.pos, v3.scale(s, c.kind === 'electron' ? 5 : 1.2)); const pts = [[...x]];
       for (let i = 0; i < 160; i++) {
         const E = S.fieldAt(sim, x), m = v3.len(E);
         if (!(m > 0)) break;
@@ -444,7 +446,7 @@ function traceFieldLines() {
         x = v3.add(x, v3.scale(E, sign * ds / m)); pts.push([...x]);
         if (v3.len(x) > S.R_SYS) break;
         let hit = false;
-        for (const o of charges) if (o !== c && o.q * c.q < 0 && v3.len(v3.sub(x, o.pos)) < 1) hit = true;
+        for (const o of charges) if (o !== c && o.q * c.q < 0 && v3.len(v3.sub(x, o.pos)) < (o.kind === 'electron' ? 5 : 1)) hit = true;
         if (hit) break;
       }
       out.push({ pts, col: c.q > 0 ? COL.plus : COL.minus, near: c.kind === 'proton' ? 0.5 : 0.6 });
@@ -453,10 +455,16 @@ function traceFieldLines() {
   return out;
 }
 function drawFieldLines() {
+  // Lines fade out in the last few nanometres before an electron, so where many meet they don't pile
+  // up into a bright white star that hides the electron and its matter wave.
+  const es = G.sim.ps.filter(e => e.alive && e.kind === 'electron').map(e => e.pos);
+  const near = p => { let m = 1; for (const q of es) { const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); if (d < 6) m = Math.min(m, d / 6); } return m * m; };
   for (const f of G.fieldLines) {
+    let ka = near(f.pts[0]);
     for (let i = 1; i < f.pts.length; i++) {
-      const fade = Math.max(0.06, 1 - i / f.pts.length);
-      lines.seg(f.pts[i - 1], f.pts[i], f.col, f.near * fade, f.near * Math.max(0.06, 1 - (i + 1) / f.pts.length));
+      const kb = near(f.pts[i]);
+      lines.seg(f.pts[i - 1], f.pts[i], f.col, f.near * Math.max(0.06, 1 - i / f.pts.length) * ka, f.near * Math.max(0.06, 1 - (i + 1) / f.pts.length) * kb);
+      ka = kb;
     }
   }
 }
@@ -494,17 +502,19 @@ function drawMagnet() {
 function drawMatterWave(e, t) {
   const v = v3.len(e.vel);
   if (v < 1e-6) return;
+  // A packet a few de Broglie wavelengths long, crests square to its motion, coloured by phase and
+  // built from many overlapping soft dots so it reads as one glowing cloud, like the earlier build.
   const lam = 2 * Math.PI * S.HBAR / (S.ME * v), k = 2 * Math.PI / lam, w = 0.5 * S.ME * v * v / S.HBAR;
   const u = v3.scale(e.vel, 1 / v), a = v3.norm(v3.cross(u, Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), b = v3.cross(u, a);
-  const sig = 0.8 * lam, size = lam / 4.5;
-  for (let i = -9; i <= 9; i++) {
-    const s = i * lam / 6;
-    for (const [ra, ang0, cnt] of [[0, 0, 1], [0.5, 0, 6], [1, 0.26, 12]]) for (let j = 0; j < cnt; j++) {
-      const ang = ang0 + 2 * Math.PI * j / cnt, rr = ra * lam;
+  const sig = 0.8 * lam, size = lam / 5;
+  for (let i = -20; i <= 20; i++) {
+    const s = i * lam / 10;
+    for (const [ra, cnt] of [[0, 1], [0.3, 6], [0.6, 12], [0.9, 18], [1.2, 24]]) for (let j = 0; j < cnt; j++) {
+      const ang = 2 * Math.PI * (j + 0.5 * (i & 1)) / cnt, rr = ra * lam;
       const amp = Math.exp(-(s * s + rr * rr) / (2 * sig * sig));
-      if (amp < 0.05) continue;
+      if (amp < 0.04) continue;
       const pos = v3.add(e.pos, v3.add(v3.scale(u, s), v3.add(v3.scale(a, rr * Math.cos(ang)), v3.scale(b, rr * Math.sin(ang)))));
-      dots.dot(pos, phaseColor(k * s - w * t), 0.11 * amp, size);
+      dots.dot(pos, phaseColor(k * s - w * t), 0.16 * amp * (0.6 + 0.4 * Math.cos(k * s - w * t)), size);
     }
   }
 }
@@ -535,9 +545,9 @@ function sampleCloud(n, l, m, N) {
   return pts;
 }
 function drawCloud(n, l, centre, axis, alpha, t) {
-  const pts = sampleCloud(n, l, l, n > 15 ? 2400 : 1800);
+  const pts = sampleCloud(n, l, l, 6000);
   const y = v3.norm(axis), x = v3.norm(v3.cross(Math.abs(y[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], y)), z = v3.cross(x, y);
-  const size = Math.max(0.02, orbitR(n) * 0.035);
+  const size = Math.max(0.05, orbitR(n) * 0.16);
   for (const q of pts) {
     const pos = v3.add(centre, v3.add(v3.scale(x, q.p[0]), v3.add(v3.scale(y, q.p[1]), v3.scale(z, q.p[2]))));
     dots.dot(pos, phaseColor(q.phase), alpha, size);
@@ -557,8 +567,8 @@ function buildScene(now) {
   }
   if (p.atom) {
     const T = G.timelapse;
-    if (T && T.prev && T.morph < 1) drawCloud(T.prev.n, T.prev.l, p.pos, T.axis, 0.3 * (1 - T.morph), t);
-    drawCloud(p.atom.n, p.atom.l, p.pos, p.atom.axis, 0.3 * (T && T.prev ? T.morph : 1), t);
+    if (T && T.prev && T.morph < 1) drawCloud(T.prev.n, T.prev.l, p.pos, T.axis, 0.03 * (1 - T.morph), t);
+    drawCloud(p.atom.n, p.atom.l, p.pos, p.atom.axis, 0.03 * (T && T.prev ? T.morph : 1), t);
   }
   for (const e of sim.ps) {
     if (!e.alive || e.kind !== 'electron') continue;
@@ -569,7 +579,7 @@ function buildScene(now) {
     if (!near && tr.length) tr.shift();
     for (let i = 1; i < tr.length; i++) lines.seg(tr[i - 1], tr[i], COL.minus, 0.5 * i / tr.length, 0.5 * (i + 1) / tr.length);
     const b = e.bound && e.bound.said ? e.bound : null;
-    if (b) drawCloud(Math.round(b.n), b.l, b.p.pos, b.axis, 0.07, t);
+    if (b) drawCloud(Math.round(b.n), b.l, b.p.pos, b.axis, 0.06, t);
     else drawMatterWave(e, t);
     // Brighter the more energy it carries relative to the proton: a held electron glows more as it
     // is nudged up toward the edge of its level.
@@ -688,7 +698,11 @@ function update(dt) {
   if (!xr.session) fly(dt);
   if (G.glide) glideStep(dt);
   if (G.timelapse) { timelapseStep(dt); handleEvents(); return; }
-  if (G.trapsOn && G.sim.t >= G.nextTrap) { trapElectron(); G.nextTrap = G.sim.t + TRAP_EVERY * (0.6 + 0.8 * Math.random()); }
+  // The system sends the next electron only once every one it sent before has left (or been caught).
+  if (G.trapsOn && !G.sim.ps.some(e => e.alive && e.trap && !(e.bound && e.bound.said))) {
+    if (G.nextTrap < 0) G.nextTrap = G.sim.t + 2;
+    else if (G.sim.t >= G.nextTrap) { trapElectron(); G.nextTrap = -1; }
+  }
   if (G.sim.ps.length > 40) G.sim.ps = G.sim.ps.filter(p => p.alive);
   const t0 = performance.now();
   // Time runs at the chosen speed, slowing (never stopping) only while an electron is close to the
