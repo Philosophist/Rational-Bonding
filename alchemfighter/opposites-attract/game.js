@@ -16,6 +16,7 @@ const HOLD_LAPS = 10;
 const TRAP_EVERY = 10;                        // ps of game time between electrons drifting in on the magnet
 const TRAP_T = 10;                            // K, the trap electrons' temperature
 const B_T = 4;                                // tesla
+const R_CYL = 150;                            // nm, radius of the tube the magnet's field fills
 const COL = {
   plus: [1, 0.17, 0.82], minus: [0.1, 0.45, 1], cyan: [0.01, 0.91, 0.96], purple: [0.72, 0.22, 1],
   lav: [0.86, 0.84, 1], amber: [1, 0.72, 0.25], grid: [0.02, 0.55, 0.6], mag: [0.75, 0.8, 0.9], gold: [1, 0.91, 0.3],
@@ -66,7 +67,7 @@ const BEATS = [
   { text: () => `But in these conditions, that would take about ${fmtWait(waitEstimate())} of gameplay.` },
   { text: 'The reason is energy. To stay, the electron has to get rid of the energy it gained falling in, and on its own it almost never manages to. Light can carry it away, but a single swing past the proton rarely makes a whole photon.' },
   { text: 'What we need is a magnet.', enter() { magnetOn(); } },
-  { text: `The magnet's field runs left to right through the proton, at ${B_T} tesla. A magnetic field pushes a moving charge sideways, at right angles to its motion, so charges circle around the field lines.` },
+  { text: `The magnet's field fills a tube ${2 * R_CYL} nm across, running left to right through the proton at ${B_T} tesla. Outside the tube there is no field. A magnetic field pushes a moving charge sideways, at right angles to its motion, so charges circle around the field lines.` },
   { text: 'In real experiments, a field like this holds a cloud of electrons for hours. As they circle, they give off light and cool down. Cold electrons from that cloud now drift in from the right, circling the field lines as they come.', enter() { G.trapsOn = true; } },
   { id: 'side', next: false, text: 'Try firing at the proton again.', goal: 'Fire at the proton with the magnet on', enter() { G.sideFails = 0; } },
   { id: 'sideHint', next: false, text: 'Your electrons circle the field lines instead of reaching the proton. A charge moves freely along a magnetic field, but the field turns it whenever it moves across. To reach the proton, fly round to its left or right and fire along the field lines.',
@@ -226,7 +227,7 @@ function glideStep(dt) {
   if (g.t >= 1) G.glide = null;
 }
 function magnetOn() {
-  G.magnet = true; G.sim.B = [B_T, 0, 0]; G.nextTrap = G.sim.t + 3; G.trapsOn = false;
+  G.magnet = true; G.sim.B = [B_T, 0, 0]; G.sim.Bzone = { y: G.proton.pos[1], z: G.proton.pos[2], r: R_CYL }; G.nextTrap = G.sim.t + 3; G.trapsOn = false;
   $('bOut').textContent = `${B_T} T, left → right`;
   log(`Magnet on: ${B_T} tesla through the proton, left to right.`, 'gold');
 
@@ -490,17 +491,32 @@ function drawSphere() {
     for (let i = 0; i <= N / 2; i++) { const a = -Math.PI / 2 + Math.PI * i / (N / 2), p = [R * Math.cos(a) * Math.cos(b), R * Math.sin(a), R * Math.cos(a) * Math.sin(b)]; if (prev) seg(prev, p); prev = p; }
   }
 }
-// Field lines of the magnet, straight and evenly spaced, with the middle one through the proton.
+// The magnet's tube: its wall drawn as rings and lengthwise lines, and straight field lines inside,
+// the middle one through the proton.
 function drawMagnet() {
-  const R = S.R_SYS, c = G.proton.pos, gap = 110;
-  for (let iy = -4; iy <= 4; iy++) for (let iz = -4; iz <= 4; iz++) {
-    const y = c[1] + iy * gap, z = c[2] + iz * gap, rho2 = y * y + z * z;
-    if (rho2 > R * R * 0.92) continue;
-    const xe = Math.sqrt(R * R - rho2), centre = iy === 0 && iz === 0, a = centre ? 0.3 : 0.1;
+  const R = S.R_SYS, z0 = G.sim.Bzone, cy = z0.y, cz = z0.z, rc = z0.r;
+  const line = (y, z, a, arrows) => {
+    const rho2 = y * y + z * z;
+    if (rho2 > R * R * 0.98) return;
+    const xe = Math.sqrt(R * R - rho2);
     lines.seg([-xe, y, z], [xe, y, z], COL.mag, a);
-    for (let x = -xe + 60; x < xe - 20; x += 120) {     // arrowheads point the way the field runs
+    if (arrows) for (let x = -xe + 60; x < xe - 20; x += 120) {     // arrowheads point the way the field runs
       lines.seg([x, y, z], [x - 8, y + 4, z], COL.mag, a * 1.3);
       lines.seg([x, y, z], [x - 8, y - 4, z], COL.mag, a * 1.3);
+    }
+  };
+  line(cy, cz, 0.3, true);
+  for (let i = 0; i < 6; i++) { const a = Math.PI * i / 3; line(cy + 0.55 * rc * Math.cos(a), cz + 0.55 * rc * Math.sin(a), 0.1, true); }
+  // The wall: lengthwise lines, plus a ring every 60 nm, so the tube reads from any side.
+  const N = 32;
+  for (let i = 0; i < N; i++) { const a = 2 * Math.PI * i / N; line(cy + rc * Math.cos(a), cz + rc * Math.sin(a), 0.05, false); }
+  for (let x = -R; x <= R; x += 60) {
+    let prev = null;
+    for (let i = 0; i <= N; i++) {
+      const a = 2 * Math.PI * i / N, p = [x, cy + rc * Math.cos(a), cz + rc * Math.sin(a)];
+      if (v3.dot(p, p) > R * R) { prev = null; continue; }
+      if (prev) lines.seg(prev, p, COL.mag, 0.08);
+      prev = p;
     }
   }
 }

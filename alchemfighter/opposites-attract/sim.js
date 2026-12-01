@@ -48,7 +48,7 @@ export { v3 };
 
 let nextId = 1;
 export function createSim(opts = {}) {
-  return { t: 0, ps: [], B: opts.B || [0, 0, 0], rng: opts.rng || Math.random, boost: opts.boost ?? PHOTON_BOOST, events: [], substeps: 0 };
+  return { t: 0, ps: [], B: opts.B || [0, 0, 0], Bzone: opts.Bzone || null, rng: opts.rng || Math.random, boost: opts.boost ?? PHOTON_BOOST, events: [], substeps: 0 };
 }
 export function addProton(sim, pos = [0, 0, 0], vel = [0, 0, 0]) {
   const p = { id: nextId++, kind: 'proton', q: 1, m: MP, pos: [...pos], vel: [...vel], alive: true, atom: null };
@@ -85,6 +85,17 @@ export function fieldAt(sim, x, skip = null) {
   return E;
 }
 
+// The magnet's field where a charge is. With a zone, the field fills a straight tube along x
+// (centre y, z and radius r, in nm) and is zero outside, like the inside of a long, perfect coil.
+// A field that is the same all along x and changes only across it has no ends inside the system,
+// so it obeys Maxwell's equations; its sharp wall stands for a coil no real material could make.
+export function bAt(sim, pos) {
+  const z = sim.Bzone;
+  if (!z) return sim.B;
+  const dy = pos[1] - z.y, dz = pos[2] - z.z;
+  return dy * dy + dz * dz <= z.r * z.r ? sim.B : null;
+}
+
 function stepLength(sim, charged, left) {
   let dt = Math.min(left, 0.05);
   const Bm = v3.len(sim.B);
@@ -114,8 +125,9 @@ export function step(sim, dt, maxSub = 40000) {
     for (const p of charged) {
       const k = p.q / p.m;
       let vm = v3.add(p.vel, v3.scale(p.f, k * h / 2));
-      if (sim.B[0] || sim.B[1] || sim.B[2]) {
-        const t = v3.scale(sim.B, k * QB * h / 2), s = v3.scale(t, 2 / (1 + v3.dot(t, t)));
+      const B = bAt(sim, p.pos);
+      if (B && (B[0] || B[1] || B[2])) {
+        const t = v3.scale(B, k * QB * h / 2), s = v3.scale(t, 2 / (1 + v3.dot(t, t)));
         const vp = v3.add(vm, v3.cross(vm, t));
         vm = v3.add(vm, v3.cross(vp, s));
       }
@@ -221,7 +233,7 @@ function freeze(sim, e, p, st) {
 // (its odds of a catch by light). It runs the same rules on a copy of the system's protons with light
 // turned off, so the aim path is what the shot will do unless a photon leaves or another electron interferes.
 export function predict(sim, pos, vel, T = 12, maxPts = 200, maxSub = 60000) {
-  const copy = createSim({ B: sim.B, boost: 0 });
+  const copy = createSim({ B: sim.B, Bzone: sim.Bzone, boost: 0 });
   // Only the protons: the other electrons keep moving in ways the aim can't know, and leaving them
   // out keeps the aim cheap enough to redraw several times a second.
   for (const p of sim.ps) if (p.alive && p.q && p.kind === 'proton') copy.ps.push({ ...p, pos: [...p.pos], vel: [...p.vel], f: null, bound: null, expect: 0 });
