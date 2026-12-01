@@ -19,10 +19,13 @@ const B_T = 4;                                // tesla
 const R_CYL = 150;                            // nm, radius of the tube the magnet's field fills
 const COL = {
   plus: [1, 0.17, 0.82], minus: [0.1, 0.45, 1], cyan: [0.01, 0.91, 0.96], purple: [0.72, 0.22, 1],
-  lav: [0.86, 0.84, 1], amber: [1, 0.72, 0.25], grid: [0.02, 0.55, 0.6], mag: [0.75, 0.8, 0.9], gold: [1, 0.91, 0.3],
+  lav: [0.66, 0.56, 1], amber: [1, 0.72, 0.25], grid: [0.02, 0.55, 0.6], mag: [1, 0.91, 0.3], gold: [1, 0.91, 0.3],
 };
+const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;   // phones: lighter clouds
 const phaseColor = ph => {
-  const c = Math.cos(ph), s = Math.sin(ph), w = (k, a) => COL[k].map(x => x * Math.max(a, 0));
+  // Blended by the squares of cos and sin, which add to 1, so neighbouring colours mix into a hue
+  // between them instead of adding up to white.
+  const c = Math.cos(ph), s = Math.sin(ph), w = (k, a) => COL[k].map(x => x * Math.max(a, 0) ** 2);
   const a = w('cyan', c), b = w('purple', -c), d = w('lav', s), e = w('amber', -s);
   return [a[0] + b[0] + d[0] + e[0], a[1] + b[1] + d[1] + e[1], a[2] + b[2] + d[2] + e[2]];
 };
@@ -505,17 +508,20 @@ function drawMagnet() {
       lines.seg([x, y, z], [x - 8, y - 4, z], COL.mag, a * 1.3);
     }
   };
-  line(cy, cz, 0.3, true);
-  for (let i = 0; i < 6; i++) { const a = Math.PI * i / 3; line(cy + 0.55 * rc * Math.cos(a), cz + 0.55 * rc * Math.sin(a), 0.1, true); }
+  line(cy, cz, 0.5, true);
+  for (let i = 0; i < 6; i++) { const a = Math.PI * i / 3; line(cy + 0.55 * rc * Math.cos(a), cz + 0.55 * rc * Math.sin(a), 0.2, true); }
   // The wall: lengthwise lines, plus a ring every 60 nm, so the tube reads from any side.
   const N = 32;
-  for (let i = 0; i < N; i++) { const a = 2 * Math.PI * i / N; line(cy + rc * Math.cos(a), cz + rc * Math.sin(a), 0.05, false); }
-  for (let x = -R; x <= R; x += 60) {
+  for (let i = 0; i < N; i++) { const a = 2 * Math.PI * i / N; line(cy + rc * Math.cos(a), cz + rc * Math.sin(a), 0.07, false); }
+  const px = G.proton.pos[0];
+  for (let x = -R; x <= R; x += 60) ring(x, 0.1);
+  ring(px, 0.5);          // the edge of the tube's cross-section where the proton sits
+  function ring(x, alpha) {
     let prev = null;
     for (let i = 0; i <= N; i++) {
       const a = 2 * Math.PI * i / N, p = [x, cy + rc * Math.cos(a), cz + rc * Math.sin(a)];
       if (v3.dot(p, p) > R * R) { prev = null; continue; }
-      if (prev) lines.seg(prev, p, COL.mag, 0.08);
+      if (prev) lines.seg(prev, p, COL.mag, alpha);
       prev = p;
     }
   }
@@ -567,18 +573,64 @@ function sampleCloud(n, l, m, N) {
   G.clouds.set(key, pts);
   return pts;
 }
+// The cloud of a state, drawn as a cross-section: a flat slice through the nucleus, facing you, with
+// |ψ|² worked out on a grid across it, so every shell and lobe shows as a clean band of colour.
+// The slice's edge is outlined, and a faint scatter of the whole cloud surrounds it.
 function drawCloud(n, l, centre, axis, alpha, t) {
-  const pts = sampleCloud(n, l, l, n <= 10 ? 14000 : 8000);
+  const m = l, T = H.orbitalTable(n, l, m), J = H.TABLE_N;
   const y = v3.norm(axis), x = v3.norm(v3.cross(Math.abs(y[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], y)), z = v3.cross(x, y);
-  const size = Math.max(0.02, orbitR(n) * (n <= 10 ? 0.028 : 0.04));
-  // A slice through the middle, facing you, is drawn bright so the shells and lobes show as clear
-  // rings; the rest of the cloud is kept faint around it.
-  const eye = xr.session && xr.head ? xr.head.p : cam.p, look = v3.norm(v3.sub(centre, eye)), half = 0.14 * orbitR(n);
+  const eye = xr.session && xr.head ? xr.head.p : cam.p, look = v3.norm(v3.sub(centre, eye));
+  const a = v3.norm(v3.cross(look, Math.abs(look[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), b = v3.cross(a, look);
+  const Rr = T.rmax * S.A0, NG = COARSE ? 64 : 96, h = 2 * Rr / NG;
+  const cells = [];
+  let peak = 0;
+  for (let i = 0; i < NG; i++) for (let j = 0; j < NG; j++) {
+    const u = -Rr + (i + 0.5) * h, w = -Rr + (j + 0.5) * h, r = Math.hypot(u, w);
+    if (r > Rr) continue;
+    const off = v3.add(v3.scale(a, u), v3.scale(b, w));
+    const lx = v3.dot(off, x), ly = v3.dot(off, y), lz = v3.dot(off, z), rA0 = r / S.A0;
+    const jj = (J - 1) * Math.sqrt(rA0 / T.rmax), j0 = Math.min(J - 2, Math.floor(jj)), f = jj - j0;
+    const R = T.table[j0] * (1 - f) + T.table[j0 + 1] * f, P = H.nlegendre(l, m, r > 1e-9 ? ly / r : 1);
+    const amp = R * P, d = amp * amp;
+    if (d > peak) peak = d;
+    cells.push(off, d, m * Math.atan2(lz, lx) + (amp < 0 ? Math.PI : 0));
+  }
+  for (let k = 0; k < cells.length; k += 3) {
+    const v = Math.sqrt(cells[k + 1] / (peak || 1));     // square root lifts the faint outer shells
+    if (v < 0.03) continue;
+    dots.dot(v3.add(centre, cells[k]), phaseColor(cells[k + 2]), alpha * 1.6 * v, h * 2.2);
+  }
+  let prev = null;
+  for (let k = 0; k <= 64; k++) {
+    const q = 2 * Math.PI * k / 64, p = v3.add(centre, v3.add(v3.scale(a, Rr * Math.cos(q)), v3.scale(b, Rr * Math.sin(q))));
+    if (prev) lines.seg(prev, p, COL.lav, 0.18);
+    prev = p;
+  }
+  const pts = sampleCloud(n, l, m, 3000), size = Math.max(0.02, orbitR(n) * 0.04);
   for (const q of pts) {
     const off = v3.add(v3.scale(x, q.p[0]), v3.add(v3.scale(y, q.p[1]), v3.scale(z, q.p[2])));
-    const inSlice = Math.abs(v3.dot(off, look)) < half;
-    dots.dot(v3.add(centre, off), phaseColor(q.phase), inSlice ? alpha : alpha * 0.15, size);
+    dots.dot(v3.add(centre, off), phaseColor(q.phase), alpha * 0.12, size);
   }
+}
+// The electron itself inside a settled atom, moved the pilot-wave way: it goes where the wave's phase
+// sends it. In a state like this the phase turns only around the axis, so the electron circles the
+// axis at speed mħ/(mₑρ), keeping its distance; with m = 0 (an s state) it sits still.
+function drawBohmElectron(atom, centre) {
+  const key = `${atom.n},${atom.l}`;
+  if (!atom.bohm || atom.bohm.key !== key) {
+    const pts = sampleCloud(atom.n, atom.l, atom.l, 3000), q = pts[(Math.random() * pts.length) | 0];
+    atom.bohm = { key, p: [...q.p], t: G.sim.t };
+  }
+  const B = atom.bohm, dt = G.sim.t - B.t, rho2 = B.p[0] ** 2 + B.p[2] ** 2;
+  B.t = G.sim.t;
+  if (rho2 > 0 && atom.l > 0) {
+    const ang = atom.l * S.HBAR / (S.ME * rho2) * dt, c = Math.cos(ang), s = Math.sin(ang);
+    B.p = [B.p[0] * c - B.p[2] * s, B.p[1], B.p[0] * s + B.p[2] * c];
+  }
+  const y = v3.norm(atom.axis), x = v3.norm(v3.cross(Math.abs(y[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], y)), z = v3.cross(x, y);
+  const pos = v3.add(centre, v3.add(v3.scale(x, B.p[0]), v3.add(v3.scale(y, B.p[1]), v3.scale(z, B.p[2]))));
+  dots.dot(pos, COL.minus, 0.9, Math.max(0.01, orbitR(atom.n) * 0.05));
+  dots.dot(pos, COL.minus, 0.7, -4);
 }
 function buildScene(now) {
   lines.clear(); dots.clear();
@@ -596,6 +648,7 @@ function buildScene(now) {
     const T = G.timelapse;
     if (T && T.prev && T.morph < 1) drawCloud(T.prev.n, T.prev.l, p.pos, T.axis, 0.35 * (1 - T.morph), t);
     drawCloud(p.atom.n, p.atom.l, p.pos, p.atom.axis, 0.35 * (T && T.prev ? T.morph : 1), t);
+    drawBohmElectron(p.atom, p.pos);
   }
   for (const e of sim.ps) {
     if (!e.alive || e.kind !== 'electron') continue;
