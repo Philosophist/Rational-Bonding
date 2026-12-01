@@ -35,6 +35,7 @@ const phaseColor = ph => {
 // ---------------------------------------------------------------------------------------------
 const renderer = createRenderer($('gl'));
 const lines = new Lines(), dots = new Dots();
+const L = lines;   // the scene's line batch, for code that wraps it
 const START = [0, 0, 520];   // far back, so the whole system is in view
 const cam = { p: [...START], yaw: 0, pitch: 0, v: [0, 0, 0], fov: 60 * Math.PI / 180 };
 let G;
@@ -242,7 +243,7 @@ function trapElectron() {
   // Speeds from a 30 K gas: along the field it streams in (flux-weighted), across it is cyclotron-cooled.
   const vt = Math.sqrt(kT / S.ME), vPar = vt * Math.sqrt(-2 * Math.log(1 - Math.random())) + 0.2 * vt;
   const vel = [-vPar, gauss() * vt, gauss() * vt];
-  const pos = [x, y, z];
+  const pos = v3.add(sim.centre, [x, y, z]);
   // It arrives with the energy it had far away, so it has already fallen part way in.
   const Einf = 0.5 * S.ME * v3.dot(vel, vel), speed = S.arrivalSpeed(sim, pos, Einf);
   S.addElectron(sim, pos, v3.scale(v3.norm(vel), speed), { trap: true });
@@ -413,7 +414,7 @@ function drawRay(r, now) {
   if (age > life) return false;
   const fade = (1 - age / life) * (r.flow ? 0.45 : 1), nm = nmOf(r.eV);
   // Light crosses the whole system in under a femtosecond: at game speed it is there at once.
-  const len = Math.max(20, S.EXIT_R - v3.dot(r.pos, r.dir)), a = Math.max(r.flow ? 0.14 : MIN_A, fade);
+  const len = Math.max(20, S.EXIT_R - v3.dot(v3.sub(r.pos, G.sim.centre), r.dir)), a = Math.max(r.flow ? 0.14 : MIN_A, fade);
   const end = v3.add(r.pos, v3.scale(r.dir, len));
   if (nm >= 380 && nm <= 750) { lines.seg(r.pos, end, visibleRGB(nm), a, a * 0.5); return true; }
   // Not visible: drawn as a wave whose wiggle grows with the wavelength (infrared and microwave are
@@ -455,7 +456,7 @@ function traceFieldLines() {
         if (!(m > 0)) break;
         const r = v3.len(v3.sub(x, c.pos)), ds = Math.min(6, Math.max(0.4, 0.12 * r));
         x = v3.add(x, v3.scale(E, sign * ds / m)); pts.push([...x]);
-        if (v3.len(x) > S.R_SYS) break;
+        if (v3.len(v3.sub(x, sim.centre)) > S.R_SYS) break;
         let hit = false;
         for (const o of charges) if (o !== c && o.q * c.q < 0 && v3.len(v3.sub(x, o.pos)) < (o.kind === 'electron' ? 5 : 1)) hit = true;
         if (hit) break;
@@ -482,9 +483,9 @@ function drawFieldLines() {
 // The system's wall: a clear sphere with a faint latitude and longitude grid every 15°, drawn only
 // on the far side (where your view leaves the sphere), as in the earlier build.
 function drawSphere() {
-  const R = S.R_SYS, N = 96, eye = cam.p;
+  const R = S.R_SYS, N = 96, C = G.sim.centre, eye = v3.sub(cam.p, C);
   const far = p => v3.dot(p, v3.sub(p, eye)) > 0;
-  const seg = (a, b) => { if (far(a) && far(b)) lines.seg(a, b, [0.15, 0.6, 1], 0.24); };
+  const seg = (a, b) => { if (far(a) && far(b)) lines.seg(v3.add(a, C), v3.add(b, C), [0.15, 0.6, 1], 0.24); };
   for (let k = -5; k <= 5; k++) {
     const y = R * Math.sin(k * Math.PI / 12), rr = Math.sqrt(R * R - y * y); let prev = null;
     for (let i = 0; i <= N; i++) { const a = 2 * Math.PI * i / N, p = [rr * Math.cos(a), y, rr * Math.sin(a)]; if (prev) seg(prev, p); prev = p; }
@@ -497,7 +498,9 @@ function drawSphere() {
 // The magnet's tube: its wall drawn as rings and lengthwise lines, and straight field lines inside,
 // the middle one through the proton.
 function drawMagnet() {
-  const R = S.R_SYS, z0 = G.sim.Bzone, cy = z0.y, cz = z0.z, rc = z0.r;
+  // Drawn relative to the system's centre, which follows the proton.
+  const R = S.R_SYS, z0 = G.sim.Bzone, C = G.sim.centre, cy = z0.y - C[1], cz = z0.z - C[2], rc = z0.r;
+  const lines = { seg: (a, b, c, al, al2) => L.seg(v3.add(a, C), v3.add(b, C), c, al, al2) };
   const line = (y, z, a, arrows) => {
     const rho2 = y * y + z * z;
     if (rho2 > R * R * 0.98) return;
@@ -513,7 +516,7 @@ function drawMagnet() {
   // The wall: lengthwise lines, plus a ring every 60 nm, so the tube reads from any side.
   const N = 32;
   for (let i = 0; i < N; i++) { const a = 2 * Math.PI * i / N; line(cy + rc * Math.cos(a), cz + rc * Math.sin(a), 0.07, false); }
-  const px = G.proton.pos[0];
+  const px = G.proton.pos[0] - C[0];
   for (let x = -R; x <= R; x += 60) ring(x, 0.1);
   ring(px, 0.5);          // the edge of the tube's cross-section where the proton sits
   function ring(x, alpha) {
@@ -750,7 +753,7 @@ function fly(dt) {
   if (keys.has('KeyX')) cam.v = v3.scale(cam.v, Math.max(0, 1 - 4 * dt));
   cam.v = v3.scale(cam.v, Math.max(0, 1 - 0.6 * dt));
   cam.p = v3.add(cam.p, v3.scale(cam.v, dt));
-  const d = v3.len(cam.p); if (d > S.R_SYS - 2) cam.p = v3.scale(cam.p, (S.R_SYS - 2) / d);   // the ship stays inside
+  const C = G.sim.centre, rel = v3.sub(cam.p, C), d = v3.len(rel); if (d > S.R_SYS - 2) cam.p = v3.add(C, v3.scale(rel, (S.R_SYS - 2) / d));   // the ship stays inside
 }
 let drag = null;
 const canvas = $('gl');
@@ -772,6 +775,16 @@ function view() {
 // The loop. Time never stops; if the device can't keep up, the system simply runs slower.
 // ---------------------------------------------------------------------------------------------
 let last = performance.now();
+// The system follows the proton: its centre, the magnet's tube and your ship move along with the
+// proton's drift, so it stays in the middle. Nothing inside depends on where the system is.
+function follow() {
+  const sim = G.sim, d = v3.sub(G.proton.pos, sim.centre);
+  if (!d[0] && !d[1] && !d[2]) return;
+  sim.centre = [...G.proton.pos];
+  if (sim.Bzone) { sim.Bzone.y = sim.centre[1]; sim.Bzone.z = sim.centre[2]; }
+  cam.p = v3.add(cam.p, d);
+  if (G.glide) { G.glide.from = v3.add(G.glide.from, d); G.glide.to = v3.add(G.glide.to, d); }
+}
 function update(dt) {
   if (!$('startBox').hidden) return;
   typeStep(dt);
@@ -797,6 +810,7 @@ function update(dt) {
   }
   G.slowed = close;
   S.step(G.sim, PS_PER_S * SPEEDS[G.speed] * (close ? 0.3 : 1) * dt, 30000);
+  follow();
   G.stepMs = performance.now() - t0;
   handleEvents();
   // Field lines and the aim path are refreshed a few times a second.

@@ -48,7 +48,7 @@ export { v3 };
 
 let nextId = 1;
 export function createSim(opts = {}) {
-  return { t: 0, ps: [], B: opts.B || [0, 0, 0], Bzone: opts.Bzone || null, rng: opts.rng || Math.random, boost: opts.boost ?? PHOTON_BOOST, events: [], substeps: 0 };
+  return { t: 0, ps: [], B: opts.B || [0, 0, 0], Bzone: opts.Bzone || null, centre: opts.centre || [0, 0, 0], rng: opts.rng || Math.random, boost: opts.boost ?? PHOTON_BOOST, events: [], substeps: 0 };
 }
 export function addProton(sim, pos = [0, 0, 0], vel = [0, 0, 0]) {
   const p = { id: nextId++, kind: 'proton', q: 1, m: MP, pos: [...pos], vel: [...vel], alive: true, atom: null };
@@ -195,7 +195,7 @@ function settle(sim) {
   let changed = false;
   for (const e of sim.ps) {
     if (!e.alive || e.kind !== 'electron') continue;
-    if (v3.len(e.pos) > EXIT_R) { e.alive = false; changed = true; sim.events.push({ type: 'left', t: sim.t, e }); continue; }
+    if (v3.len(v3.sub(e.pos, sim.centre)) > EXIT_R) { e.alive = false; changed = true; sim.events.push({ type: 'left', t: sim.t, e }); continue; }
     let best = null, bd = Infinity;
     for (const p of protons) { const d = v3.len(v3.sub(e.pos, p.pos)); if (d < bd) { bd = d; best = p; } }
     if (!best) { e.bound = null; continue; }
@@ -233,7 +233,7 @@ function freeze(sim, e, p, st) {
 // (its odds of a catch by light). It runs the same rules on a copy of the system's protons with light
 // turned off, so the aim path is what the shot will do unless a photon leaves or another electron interferes.
 export function predict(sim, pos, vel, T = 12, maxPts = 200, maxSub = 60000) {
-  const copy = createSim({ B: sim.B, Bzone: sim.Bzone, boost: 0 });
+  const copy = createSim({ B: sim.B, Bzone: sim.Bzone, centre: sim.centre, boost: 0 });
   // Only the protons: the other electrons keep moving in ways the aim can't know, and leaving them
   // out keeps the aim cheap enough to redraw several times a second.
   for (const p of sim.ps) if (p.alive && p.q && p.kind === 'proton') copy.ps.push({ ...p, pos: [...p.pos], vel: [...p.vel], f: null, bound: null, expect: 0 });
