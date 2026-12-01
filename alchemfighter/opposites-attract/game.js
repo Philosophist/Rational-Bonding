@@ -70,7 +70,7 @@ const BEATS = [
   { text: 'In a real experiment, with millions of electrons crowding each proton, neutral hydrogen forms in a few millionths of a second, mostly with help from a third particle.' },
   { text: () => `But in these conditions, that would take about ${fmtWait(waitEstimate())} of gameplay.` },
   { text: 'The reason is energy. To stay, the electron has to get rid of the energy it gained falling in, and on its own it almost never manages to. Light can carry it away, but a single swing past the proton rarely makes a whole photon.' },
-  { text: 'What we need is a magnet.', enter() { magnetOn(); } },
+  { text: 'What we need is a magnetic field.', enter() { magnetOn(); } },
   { text: `The magnet's field fills a tube ${2 * R_CYL} nm across, running left to right through the proton at ${B_T} tesla. Outside the tube there is no field. A magnetic field pushes a moving charge sideways, at right angles to its motion, so charges circle around the field lines.` },
   { text: 'In real experiments, a field like this holds a cloud of electrons for hours. As they circle, they give off light and cool down. Cold electrons from that cloud now drift in from the right, circling the field lines as they come.', enter() { G.trapsOn = true; } },
   { id: 'side', next: false, text: 'Try firing at the proton again.', goal: 'Fire at the proton with the magnet on', enter() { G.sideFails = 0; } },
@@ -78,12 +78,19 @@ const BEATS = [
     goal: 'Fly in line with the proton along the field, then fire' },
   { id: 'three', next: false, text: 'Now your shots slide along the field to the proton. On its own an electron still swings past and leaves. A second electron can carry the energy away: time a shot so your electron reaches the proton while a drifting electron is passing it.',
     goal: 'Catch an electron' },
-  { id: 'held', next: false, text: () => `Caught! The electron is held at n = ${G.hold.n}: it no longer has the energy to escape, so this is a neutral hydrogen atom. It is a fragile one. Passing electrons can knock it free, or take some of its energy and knock it lower. Keep firing past it and see how low you can knock it.`,
+  { id: 'held', text: () => `Caught! The electron is held at n = ${G.hold.n}. It no longer has the energy to escape, so this is a neutral hydrogen atom.`, goal: () => `Now n = ${G.hold.n} · lowest so far n = ${G.hold.low}` },
+  { id: 'wave1', text: 'Every electron is a tiny particle with a wave that travels along with it, called its matter wave. The wave spreads out around the particle. The faster the electron moves, the shorter the wave\'s ripples.', goal: () => `Now n = ${G.hold.n} · lowest so far n = ${G.hold.low}` },
+  { id: 'wave2', text: 'Around a proton, the matter wave can only settle into certain shapes, the way a guitar string can only ring with certain notes. These shapes are called orbitals. The number n counts them: n = 1 is the smallest, closest and lowest in energy. The coloured bands are a slice through the wave around the proton.', goal: () => `Now n = ${G.hold.n} · lowest so far n = ${G.hold.low}` },
+  { id: 'wave3', text: 'This game follows the pilot-wave picture of the atom. The electron is always a real particle at one place, and its wave steers it: toward where the wave is strong, and away from where the wave cancels itself out.', goal: () => `Now n = ${G.hold.n} · lowest so far n = ${G.hold.low}` },
+  { id: 'wave4', text: 'You can see something like this with oil droplets bouncing on a vibrating oil bath. Each droplet makes ripples, and its own ripples steer it. Sent at a wall with two slits, a droplet goes through one slit while its ripples go through both, and in the first experiments many droplets built up a striped pattern like the one electrons make. Later repeats found the stripes harder to get, so it is a helpful picture rather than proof.', goal: () => `Now n = ${G.hold.n} · lowest so far n = ${G.hold.low}` },
+  { id: 'hunt', next: false, text: 'This atom is fragile. Passing electrons can knock it free, or take some of its energy and knock it lower. Keep firing past it and see how low you can knock it.',
     goal: () => `Now n = ${G.hold.n} · lowest so far n = ${G.hold.low}` },
   { id: 'lapse', next: false, text: () => `From here the fall to the lowest level takes about ${fmtReal(G.timelapse.total)} of real time, far longer than a game, so the ship speeds time up to show it. Each step down gives off one photon.`,
     goal: () => G.timelapse ? `Real time passed: ${fmtReal(G.timelapse.shownT)} · level ${G.timelapse.cur.n}${'spdfghiklmnoqrtuv'[G.timelapse.cur.l] || ''}` : '' },
 ];
 const beatIndex = id => BEATS.findIndex(b => b.id === id);
+const HELD_IDS = ['held', 'wave1', 'wave2', 'wave3', 'wave4', 'hunt'];
+const inHeld = () => HELD_IDS.includes(BEATS[G.beat].id);
 const typing = { full: '', shown: 0, t: 0 };
 function startBeat(i) {
   G.beat = i;
@@ -297,7 +304,7 @@ function handleEvents() {
   if (!G.hold && !G.timelapse) {
     // Any electron held by the proton is the caught one, whichever event announced it.
     const e = G.sim.ps.find(x => x.alive && x.kind === 'electron' && x.bound && x.bound.said);
-    if (e) { const n = Math.round(e.bound.n); G.hold = { e, n, l: e.bound.l, low: n }; if (G.beat >= beatIndex('three') && BEATS[G.beat].id !== 'held') startBeat(beatIndex('held')); }
+    if (e) { const n = Math.round(e.bound.n); G.hold = { e, n, l: e.bound.l, low: n }; if (G.beat >= beatIndex('three') && !inHeld()) startBeat(beatIndex('held')); }
     else if (G.proton.atom) G.hold = { n: G.proton.atom.n, l: G.proton.atom.l, low: G.proton.atom.n, frozen: true };
   }
   if (G.hold && !G.timelapse && !G.hold.frozen) {
@@ -312,7 +319,7 @@ function handleEvents() {
     }
   }
   if (G.hold) updateGoal();
-  $('lapseBtn').hidden = !(G.hold && !G.timelapse && BEATS[G.beat].id === 'held');
+  $('lapseBtn').hidden = !(G.hold && !G.timelapse && inHeld());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -322,7 +329,7 @@ function handleEvents() {
 function lost(how) {
   G.hold = null;
   log(`The caught electron was ${how}.`, 'gold');
-  if (BEATS[G.beat].id === 'held') startBeat(beatIndex('three'));
+  if (inHeld()) startBeat(beatIndex('three'));
 }
 // With the magnet on, a shot that never comes near the proton teaches the side-shot lesson.
 function sideCheck(e) {
@@ -448,9 +455,8 @@ function traceFieldLines() {
     if (c.kind === 'proton' && !G.showProton) continue;
     const seeds = c.kind === 'proton' ? SEEDS_P : SEEDS_E, sign = c.q > 0 ? 1 : -1;
     for (const s of seeds) {
-      // Lines start (and end) a few nanometres out from an electron, so they don't crowd into a star
-      // over it and hide its matter wave.
-      let x = v3.add(c.pos, v3.scale(s, c.kind === 'electron' ? 5 : 1.2)); const pts = [[...x]];
+      let x = v3.add(c.pos, v3.scale(s, 1.2)); const pts = [[...x]];
+      let end = null;
       for (let i = 0; i < 160; i++) {
         const E = S.fieldAt(sim, x), m = v3.len(E);
         if (!(m > 0)) break;
@@ -458,25 +464,30 @@ function traceFieldLines() {
         x = v3.add(x, v3.scale(E, sign * ds / m)); pts.push([...x]);
         if (v3.len(v3.sub(x, sim.centre)) > S.R_SYS) break;
         let hit = false;
-        for (const o of charges) if (o !== c && o.q * c.q < 0 && v3.len(v3.sub(x, o.pos)) < (o.kind === 'electron' ? 5 : 1)) hit = true;
-        if (hit) break;
+        for (const o of charges) if (o !== c && o.q * c.q < 0 && v3.len(v3.sub(x, o.pos)) < 1.2) { hit = true; end = o; }
+        if (hit) { pts.push([...end.pos]); break; }
       }
-      out.push({ pts, col: c.q > 0 ? COL.plus : COL.minus, near: c.kind === 'proton' ? 0.5 : 0.6 });
+      // A line runs from a + charge to a − one: it is pink at the + end and blue at the − end,
+      // changing colour halfway, so lines traced from either charge read as one line.
+      out.push({ src: c, srcAt: [...c.pos], end, endAt: end ? [...end.pos] : null, pts: [[...c.pos], ...pts], col: c.q > 0 ? COL.plus : COL.minus, to: end ? (end.q > 0 ? COL.plus : COL.minus) : null, near: 0.55 });
     }
   }
   return out;
 }
 function drawFieldLines() {
-  // Lines fade out in the last few nanometres before an electron, so where many meet they don't pile
-  // up into a bright white star that hides the electron and its matter wave.
-  const es = G.sim.ps.filter(e => e.alive && e.kind === 'electron').map(e => e.pos);
-  const near = p => { let m = 1; for (const q of es) { const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); if (d < 6) m = Math.min(m, d / 6); } return m * m; };
+  const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
   for (const f of G.fieldLines) {
-    let ka = near(f.pts[0]);
-    for (let i = 1; i < f.pts.length; i++) {
-      const kb = near(f.pts[i]);
-      lines.seg(f.pts[i - 1], f.pts[i], f.col, f.near * Math.max(0.06, 1 - i / f.pts.length) * ka, f.near * Math.max(0.06, 1 - (i + 1) / f.pts.length) * kb);
-      ka = kb;
+    // Lines are traced a few times a second; in between, each end is carried along with its charge
+    // so a line never comes loose from a fast electron.
+    const N = f.pts.length, dS = v3.sub(f.src.pos, f.srcAt), dE = f.end ? v3.sub(f.end.pos, f.endAt) : [0, 0, 0];
+    const P = k => { const fr = k / (N - 1); return v3.add(f.pts[k], v3.add(v3.scale(dS, 1 - fr), v3.scale(dE, f.end ? fr : 0))); };
+    let prevP = P(0);
+    for (let i = 1; i < N; i++) {
+      const fr = i / N;
+      // Lines that end on a charge stay bright all the way; open lines fade as they go out.
+      const aA = f.to ? 1 : Math.max(0.06, 1 - (i - 1) / N), aB = f.to ? 1 : Math.max(0.06, 1 - i / N);
+      const col = f.to ? mix(f.col, f.to, Math.min(1, Math.max(0, (fr - 0.4) / 0.2))) : f.col;
+      const q = P(i); lines.seg(prevP, q, col, f.near * aA, f.near * aB); prevP = q;
     }
   }
 }
@@ -495,7 +506,7 @@ function drawSphere() {
     for (let i = 0; i <= N / 2; i++) { const a = -Math.PI / 2 + Math.PI * i / (N / 2), p = [R * Math.cos(a) * Math.cos(b), R * Math.sin(a), R * Math.cos(a) * Math.sin(b)]; if (prev) seg(prev, p); prev = p; }
   }
 }
-// The magnet's tube: its wall drawn as rings and lengthwise lines, and straight field lines inside,
+// The magnet's tube: its wall drawn as a wireframe outline, and straight field lines inside,
 // the middle one through the proton.
 function drawMagnet() {
   // Drawn relative to the system's centre, which follows the proton.
@@ -513,18 +524,20 @@ function drawMagnet() {
   };
   line(cy, cz, 0.5, true);
   for (let i = 0; i < 6; i++) { const a = Math.PI * i / 3; line(cy + 0.55 * rc * Math.cos(a), cz + 0.55 * rc * Math.sin(a), 0.2, true); }
-  // The wall: lengthwise lines, plus a ring every 60 nm, so the tube reads from any side.
-  const N = 32;
-  for (let i = 0; i < N; i++) { const a = 2 * Math.PI * i / N; line(cy + rc * Math.cos(a), cz + rc * Math.sin(a), 0.07, false); }
-  const px = G.proton.pos[0] - C[0];
-  for (let x = -R; x <= R; x += 60) ring(x, 0.1);
-  ring(px, 0.5);          // the edge of the tube's cross-section where the proton sits
-  function ring(x, alpha) {
+  // The wall drawn like a wireframe in a CAD program: the two edges you see from where you are
+  // (where your line of sight just grazes the tube), plus the curves where the tube meets the
+  // system's wall at each end.
+  const eye = v3.sub(xr.session && xr.head ? xr.head.p : cam.p, C), ey = eye[1] - cy, ez = eye[2] - cz, d = Math.hypot(ey, ez);
+  if (d > rc * 1.001) {
+    const base = Math.atan2(ez, ey), off = Math.acos(rc / d);
+    for (const sgn of [-1, 1]) line(cy + rc * Math.cos(base + sgn * off), cz + rc * Math.sin(base + sgn * off), 0.55, false);
+  }
+  for (const side of [-1, 1]) {
     let prev = null;
-    for (let i = 0; i <= N; i++) {
-      const a = 2 * Math.PI * i / N, p = [x, cy + rc * Math.cos(a), cz + rc * Math.sin(a)];
-      if (v3.dot(p, p) > R * R) { prev = null; continue; }
-      if (prev) lines.seg(prev, p, COL.mag, alpha);
+    for (let i = 0; i <= 64; i++) {
+      const a = 2 * Math.PI * i / 64, y = cy + rc * Math.cos(a), z = cz + rc * Math.sin(a), q = R * R - y * y - z * z;
+      const p = q > 0 ? [side * Math.sqrt(q), y, z] : null;
+      if (prev && p) lines.seg(prev, p, COL.mag, 0.4);
       prev = p;
     }
   }
@@ -534,20 +547,19 @@ function drawMagnet() {
 function drawMatterWave(e, t) {
   const v = v3.len(e.vel);
   if (v < 1e-6) return;
-  // A packet a few de Broglie wavelengths long, crests square to its motion, coloured by phase and
-  // built from many overlapping soft dots so it reads as one glowing cloud, like the earlier build.
+  // A packet a few de Broglie wavelengths long, crests square to its motion. Drawn as a flat slice
+  // through the electron, facing you, worked out on a grid like the orbitals: crests show as clean
+  // bright bands, coloured by the wave's phase.
   const lam = 2 * Math.PI * S.HBAR / (S.ME * v), k = 2 * Math.PI / lam, w = 0.5 * S.ME * v * v / S.HBAR;
-  const u = v3.scale(e.vel, 1 / v), a = v3.norm(v3.cross(u, Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), b = v3.cross(u, a);
-  const sig = 0.8 * lam, size = lam / 5;
-  for (let i = -20; i <= 20; i++) {
-    const s = i * lam / 10;
-    for (const [ra, cnt] of [[0, 1], [0.3, 6], [0.6, 12], [0.9, 18], [1.2, 24]]) for (let j = 0; j < cnt; j++) {
-      const ang = 2 * Math.PI * (j + 0.5 * (i & 1)) / cnt, rr = ra * lam;
-      const amp = Math.exp(-(s * s + rr * rr) / (2 * sig * sig));
-      if (amp < 0.04) continue;
-      const pos = v3.add(e.pos, v3.add(v3.scale(u, s), v3.add(v3.scale(a, rr * Math.cos(ang)), v3.scale(b, rr * Math.sin(ang)))));
-      dots.dot(pos, phaseColor(k * s - w * t), 0.3 * amp * (0.6 + 0.4 * Math.cos(k * s - w * t)), size);
-    }
+  const u = v3.scale(e.vel, 1 / v), eye = xr.session && xr.head ? xr.head.p : cam.p, look = v3.norm(v3.sub(e.pos, eye));
+  let side = v3.cross(look, u); if (v3.len(side) < 0.2) side = v3.cross(u, Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]);
+  side = v3.norm(side);
+  const sigS = 0.9 * lam, sigT = 0.7 * lam, h = lam / 9;
+  for (let i = -24; i <= 24; i++) for (let j = -15; j <= 15; j++) {
+    const sp = i * h, tp = j * h, env = Math.exp(-(sp * sp / (2 * sigS * sigS) + tp * tp / (2 * sigT * sigT)));
+    if (env < 0.05) continue;
+    const ph = k * sp - w * t, crest = 0.5 + 0.5 * Math.cos(ph);
+    dots.dot(v3.add(e.pos, v3.add(v3.scale(u, sp), v3.scale(side, tp))), phaseColor(ph), 0.45 * env * (0.15 + 0.85 * crest), h * 2);
   }
 }
 // The cloud of an exact state: dots drawn where |ψ|² says the electron is likely to be found,
@@ -578,7 +590,7 @@ function sampleCloud(n, l, m, N) {
 }
 // The cloud of a state, drawn as a cross-section: a flat slice through the nucleus, facing you, with
 // |ψ|² worked out on a grid across it, so every shell and lobe shows as a clean band of colour.
-// The slice's edge is outlined, and a faint scatter of the whole cloud surrounds it.
+// The slice's edge is outlined.
 function drawCloud(n, l, centre, axis, alpha, t) {
   const m = l, T = H.orbitalTable(n, l, m), J = H.TABLE_N;
   const y = v3.norm(axis), x = v3.norm(v3.cross(Math.abs(y[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], y)), z = v3.cross(x, y);
@@ -608,11 +620,6 @@ function drawCloud(n, l, centre, axis, alpha, t) {
     const q = 2 * Math.PI * k / 64, p = v3.add(centre, v3.add(v3.scale(a, Rr * Math.cos(q)), v3.scale(b, Rr * Math.sin(q))));
     if (prev) lines.seg(prev, p, COL.lav, 0.18);
     prev = p;
-  }
-  const pts = sampleCloud(n, l, m, 3000), size = Math.max(0.02, orbitR(n) * 0.04);
-  for (const q of pts) {
-    const off = v3.add(v3.scale(x, q.p[0]), v3.add(v3.scale(y, q.p[1]), v3.scale(z, q.p[2])));
-    dots.dot(v3.add(centre, off), phaseColor(q.phase), alpha * 0.12, size);
   }
 }
 // The electron itself inside a settled atom, moved the pilot-wave way: it goes where the wave's phase
@@ -669,6 +676,7 @@ function buildScene(now) {
     const glow = b ? 0.55 + 0.45 * Math.min(1, b.n / 40) : 0.9;
     dots.dot(e.pos, COL.minus, glow, 1.1);
     dots.dot(e.pos, COL.minus, glow * 0.8, -4);
+    dots.dot(e.pos, [0.75, 0.88, 1], 0.9, -5);      // bright core, matching the proton's
     // Light from a turning charge: rays that leave the system, sent off in the real pattern (strongest
     // square to the push, none along it). More rays the more power; whole photons are drawn bolder.
     if (e.P > 0 && e.a && e.omega > 0) {
@@ -763,7 +771,11 @@ canvas.addEventListener('pointermove', e => {
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.moved += Math.abs(dx) + Math.abs(dy); drag.x = e.clientX; drag.y = e.clientY;
   cam.yaw += dx * 0.004; cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch - dy * 0.004));
 });
-canvas.addEventListener('pointerup', () => { drag = null; });   // looking only: firing is always a deliberate press of FIRE (or Space)
+canvas.addEventListener('pointerup', e => {
+  // A plain click (not a drag) while the story is still typing shows the whole text at once.
+  if (drag && drag.moved < 6 && e.button === 0 && typing.shown < typing.full.length) typing.shown = typing.full.length;
+  drag = null;
+});   // looking only: firing is always a deliberate press of FIRE (or Space)
 function view() {
   const { f, r, u } = camBasis();
   const P = M.perspective(cam.fov, innerWidth / innerHeight, 0.01, 2000), V = M.viewFromBasis(cam.p, r, u, f);
